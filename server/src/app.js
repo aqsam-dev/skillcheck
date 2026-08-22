@@ -2,7 +2,11 @@ import cors from 'cors'
 import express from 'express'
 import multer from 'multer'
 import pdf from 'pdf-parse'
-import { saveDocumentWithChunks } from './services/documentService.js'
+import {
+  embedDocumentChunks,
+  saveDocumentWithChunks,
+  searchDocumentChunks,
+} from './services/documentService.js'
 
 const app = express()
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
@@ -20,7 +24,9 @@ const upload = multer({
   },
 })
 
-app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173' }))
+app.use(cors({
+  origin: ['http://localhost:5173', 'http://localhost:5174'],
+}))
 app.use(express.json())
 
 app.get('/api/health', (_request, response) => {
@@ -75,6 +81,34 @@ app.post('/api/documents/upload', upload.single('document'), async (request, res
   }
 })
 
+app.post('/api/documents/:documentId/embeddings', async (request, response, next) => {
+  try {
+    const result = await embedDocumentChunks(request.params.documentId)
+    return response.json({ success: true, ...result })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+app.post('/api/documents/:documentId/search', async (request, response, next) => {
+  try {
+    const query = request.body?.query?.trim()
+
+    if (!query) {
+      return response.status(400).json({ success: false, message: 'Enter a question to search this document.' })
+    }
+
+    const chunks = await searchDocumentChunks({
+      documentId: request.params.documentId,
+      query,
+    })
+
+    return response.json({ success: true, query, chunks })
+  } catch (error) {
+    return next(error)
+  }
+})
+
 app.use((error, _request, response, _next) => {
   if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
     return response.status(413).json({ success: false, message: 'The PDF must be 10 MB or smaller.' })
@@ -85,7 +119,10 @@ app.use((error, _request, response, _next) => {
   }
 
   console.error(error)
-  return response.status(500).json({ success: false, message: 'Could not process this PDF.' })
+  return response.status(error.statusCode || 500).json({
+    success: false,
+    message: error.message || 'The server could not process this request.',
+  })
 })
 
 export default app

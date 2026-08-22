@@ -26,4 +26,3 @@ The React client runs on `http://localhost:5173` and the API runs on `http://loc
 2. Copy `server/.env.example` to `server/.env` and set `DATABASE_URL`, `DATABASE_SSL`, and `OPENAI_API_KEY`.
 3. Upload a PDF, click **Create embeddings**, then ask a question. The app shows the source chunks that pgvector retrieved.
 
-`OPENAI_API_KEY` stays only in `server/.env`; never add it to GitHub or the React client.

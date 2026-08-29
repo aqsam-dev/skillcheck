@@ -13,6 +13,14 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearching, setIsSearching] = useState(false)
   const [searchResults, setSearchResults] = useState([])
+  const [questionCount, setQuestionCount] = useState(5)
+  const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false)
+  const [quizMessage, setQuizMessage] = useState('')
+  const [quizQuestions, setQuizQuestions] = useState([])
+  const [quizId, setQuizId] = useState(null)
+  const [quizHistory, setQuizHistory] = useState([])
+  const [answers, setAnswers] = useState({})
+  const [showResults, setShowResults] = useState(false)
 
   async function checkApi() {
     setIsChecking(true)
@@ -43,6 +51,12 @@ export default function App() {
     setDocument(null)
     setEmbeddingMessage('')
     setSearchResults([])
+    setQuizQuestions([])
+    setQuizId(null)
+    setQuizHistory([])
+    setAnswers({})
+    setShowResults(false)
+    setQuizMessage('')
     setMessage(`Ready to process: ${selectedFile.name}`)
   }
 
@@ -91,6 +105,81 @@ export default function App() {
     }
   }
 
+  async function generateQuiz() {
+    if (!document) return
+
+    setIsGeneratingQuiz(true)
+    setQuizMessage('Creating questions from your saved source chunks...')
+    setQuizQuestions([])
+    setAnswers({})
+    setShowResults(false)
+
+    try {
+      const response = await fetch(`${API_URL}/api/documents/${document.id}/quiz`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questionCount: Number(questionCount) }),
+      })
+      const data = await response.json()
+
+      if (!response.ok) throw new Error(data.message || 'Could not generate the quiz.')
+      setQuizId(data.quiz.id)
+      setQuizQuestions(data.quiz.questions)
+      setQuizMessage(`${data.quiz.questions.length} grounded questions were saved. Answer them, then submit your attempt.`)
+      loadQuizHistory(document.id)
+    } catch (error) {
+      setQuizMessage(error.message || 'Could not generate the quiz.')
+    } finally {
+      setIsGeneratingQuiz(false)
+    }
+  }
+
+  async function loadQuizHistory(documentId = document?.id) {
+    if (!documentId) return
+    try {
+      const response = await fetch(`${API_URL}/api/documents/${documentId}/quizzes`)
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.message)
+      setQuizHistory(data.quizzes)
+    } catch { /* Quiz history is supplementary. */ }
+  }
+
+  async function openQuiz(savedQuizId) {
+    try {
+      const response = await fetch(`${API_URL}/api/quizzes/${savedQuizId}`)
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.message || 'Could not open this quiz.')
+      setQuizId(data.quiz.id); setQuizQuestions(data.quiz.questions); setAnswers({}); setShowResults(false)
+      setQuizMessage('Saved quiz opened. You can take it again; each submission is recorded.')
+    } catch (error) { setQuizMessage(error.message || 'Could not open this quiz.') }
+  }
+
+  async function submitQuiz() {
+    if (!quizId) return
+    setIsGeneratingQuiz(true)
+    try {
+      const response = await fetch(`${API_URL}/api/quizzes/${quizId}/attempts`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answers: quizQuestions.map((question) => ({ questionId: question.id, selectedOptionIndex: answers[question.id] })) }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.message || 'Could not save your attempt.')
+      setAnswers(Object.fromEntries(data.answers.map((answer) => [answer.questionId, answer.selectedOptionIndex])))
+      setShowResults(true); setQuizMessage(`Attempt saved: ${data.attempt.score} / ${data.attempt.total_questions}.`)
+      loadQuizHistory()
+    } catch (error) { setQuizMessage(error.message || 'Could not submit your attempt.') } finally { setIsGeneratingQuiz(false) }
+  }
+
+  function selectAnswer(questionIndex, optionIndex) {
+    if (showResults) return
+    setAnswers((currentAnswers) => ({ ...currentAnswers, [quizQuestions[questionIndex].id]: optionIndex }))
+  }
+
+  const score = quizQuestions.reduce(
+    (total, question) => total + (answers[question.id] === question.correct_option_index ? 1 : 0),
+    0,
+  )
+
   async function uploadDocument() {
     if (!file) return
 
@@ -110,6 +199,7 @@ export default function App() {
       if (!response.ok) throw new Error(data.message || 'Upload failed.')
 
       setDocument(data.document)
+      loadQuizHistory(data.document.id)
       setMessage(data.message)
     } catch (error) {
       setMessage(error.message || 'Could not upload this PDF.')
@@ -202,6 +292,72 @@ export default function App() {
                 ))}
               </div>
             )}
+          </section>
+        )}
+
+        {document && (
+          <section className="quiz-panel" aria-labelledby="quiz-title">
+            <div>
+              <p className="step">STEP 03</p>
+              <h3 id="quiz-title">Generate a grounded quiz</h3>
+              <p className="muted">The AI receives only your stored document chunks. Every question includes the source chunk used to create it.</p>
+            </div>
+
+            <div className="quiz-controls">
+              <label htmlFor="question-count">Questions</label>
+              <select id="question-count" value={questionCount} onChange={(event) => setQuestionCount(event.target.value)}>
+                {[3, 5, 8, 10].map((count) => <option key={count} value={count}>{count}</option>)}
+              </select>
+              <button className="primary-button" onClick={generateQuiz} disabled={isGeneratingQuiz}>
+                {isGeneratingQuiz ? 'Generating quiz...' : 'Generate quiz'}
+              </button>
+            </div>
+
+            {quizMessage && <p className="status" aria-live="polite">{quizMessage}</p>}
+
+            {quizQuestions.length > 0 && (
+              <div className="quiz-questions">
+                {quizQuestions.map((question, questionIndex) => (
+                  <article className="quiz-question" key={`${question.source_chunk_index}-${questionIndex}`}>
+                    <div className="quiz-question-heading">
+                      <strong>Question {questionIndex + 1}</strong>
+                      <span>Evidence: chunk {question.source_chunk_index + 1}</span>
+                    </div>
+                    <p>{question.question}</p>
+                    <div className="option-list">
+                      {question.options.map((option, optionIndex) => {
+                        const isSelected = answers[question.id] === optionIndex
+                        const isCorrect = question.correct_option_index === optionIndex
+                        const stateClass = showResults
+                          ? (isCorrect ? 'correct-option' : isSelected ? 'incorrect-option' : '')
+                          : (isSelected ? 'selected-option' : '')
+
+                        return (
+                          <button
+                            className={`quiz-option ${stateClass}`}
+                            key={option}
+                            onClick={() => selectAnswer(questionIndex, optionIndex)}
+                            disabled={showResults}
+                          >
+                            <b>{String.fromCharCode(65 + optionIndex)}</b>{option}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {showResults && <p className="answer-explanation"><b>Why:</b> {question.explanation}</p>}
+                  </article>
+                ))}
+
+                {!showResults ? (
+                  <button className="primary-button" onClick={submitQuiz} disabled={Object.keys(answers).length !== quizQuestions.length || isGeneratingQuiz}>
+                    {isGeneratingQuiz ? 'Saving attempt...' : 'Submit and check answers'}
+                  </button>
+                ) : (
+                  <p className="quiz-score">Your score: <b>{score} / {quizQuestions.length}</b></p>
+                )}
+              </div>
+            )}
+            {quizHistory.length > 0 && <div className="quiz-history"><strong>Saved quiz history</strong>{quizHistory.map((savedQuiz) => <button key={savedQuiz.id} className="history-item" onClick={() => openQuiz(savedQuiz.id)}>Quiz · {savedQuiz.question_count} questions · {savedQuiz.attempt_count} attempts{savedQuiz.best_score !== null ? ` · best ${savedQuiz.best_score}/${savedQuiz.best_score_total}` : ''}</button>)}</div>}
           </section>
         )}
       </section>

@@ -101,3 +101,30 @@ export async function searchDocumentChunks({ documentId, query, limit = 3 }) {
     similarity: Number(chunk.similarity),
   }))
 }
+
+export async function getEmbeddedDocumentChunks(documentId) {
+  const documentExists = await pool.query('SELECT id FROM documents WHERE id = $1', [documentId])
+
+  if (documentExists.rowCount === 0) {
+    const error = new Error('Document not found.')
+    error.statusCode = 404
+    throw error
+  }
+
+  const result = await pool.query(
+    `SELECT chunk_index, content
+     FROM document_chunks
+     WHERE document_id = $1 AND embedding IS NOT NULL
+     ORDER BY chunk_index ASC
+     LIMIT 12`,
+    [documentId],
+  )
+
+  if (result.rowCount === 0) {
+    const error = new Error('Create embeddings before generating a quiz.')
+    error.statusCode = 409
+    throw error
+  }
+
+  return result.rows
+}

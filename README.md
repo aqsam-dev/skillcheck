@@ -8,7 +8,7 @@ SkillCheck turns an uploaded study guide or job description into a document-grou
 - [x] Upload a PDF and extract text
 - [x] Store document chunks in PostgreSQL + pgvector
 - [x] Create embeddings and retrieve relevant chunks by meaning
-- [ ] Generate cited quiz questions
+- [x] Generate grounded multiple-choice quiz questions with source-chunk citations
 - [ ] Take a quiz and view results
 
 ## Start locally
@@ -24,6 +24,6 @@ The React client runs on `http://localhost:5173` and the API runs on `http://loc
 
 1. Run both SQL files in `server/database/migrations/` in your Neon PostgreSQL SQL editor.
 2. Copy `server/.env.example` to `server/.env` and set `DATABASE_URL`, `DATABASE_SSL`, and `OPENAI_API_KEY`.
-3. Upload a PDF, click **Create embeddings**, then ask a question. The app shows the source chunks that pgvector retrieved.
+3. Upload a PDF, click **Create embeddings**, then ask a question or generate a grounded quiz. The app shows the source chunks used as evidence.
 
 `OPENAI_API_KEY` stays only in `server/.env`; never add it to GitHub or the React client.

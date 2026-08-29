@@ -4,9 +4,12 @@ import multer from 'multer'
 import pdf from 'pdf-parse'
 import {
   embedDocumentChunks,
+  getEmbeddedDocumentChunks,
   saveDocumentWithChunks,
   searchDocumentChunks,
 } from './services/documentService.js'
+import { generateGroundedQuiz } from './services/quizService.js'
+import { getQuiz, listDocumentQuizzes, saveQuiz, submitAttempt } from './services/quizHistoryService.js'
 
 const app = express()
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
@@ -65,7 +68,7 @@ app.post('/api/documents/upload', upload.single('document'), async (request, res
 
     return response.status(201).json({
       success: true,
-      message: 'PDF read and saved. It is now ready for embeddings in the next phase.',
+      message: 'PDF read and saved. Create embeddings to make it searchable.',
       document: {
         id: savedDocument.document.id,
         fileName: request.file.originalname,
@@ -107,6 +110,36 @@ app.post('/api/documents/:documentId/search', async (request, response, next) =>
   } catch (error) {
     return next(error)
   }
+})
+
+app.post('/api/documents/:documentId/quiz', async (request, response, next) => {
+  try {
+    const questionCount = Number(request.body?.questionCount ?? 5)
+
+    if (!Number.isInteger(questionCount) || questionCount < 1 || questionCount > 10) {
+      return response.status(400).json({ success: false, message: 'Choose between 1 and 10 quiz questions.' })
+    }
+
+    const chunks = await getEmbeddedDocumentChunks(request.params.documentId)
+    const questions = await generateGroundedQuiz({ chunks, questionCount })
+
+    const quiz = await saveQuiz({ documentId: request.params.documentId, questions })
+    return response.status(201).json({ success: true, quiz })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+app.get('/api/documents/:documentId/quizzes', async (request, response, next) => {
+  try { return response.json({ success: true, quizzes: await listDocumentQuizzes(request.params.documentId) }) } catch (error) { return next(error) }
+})
+
+app.get('/api/quizzes/:quizId', async (request, response, next) => {
+  try { return response.json({ success: true, quiz: await getQuiz(request.params.quizId) }) } catch (error) { return next(error) }
+})
+
+app.post('/api/quizzes/:quizId/attempts', async (request, response, next) => {
+  try { return response.status(201).json({ success: true, ...(await submitAttempt({ quizId: request.params.quizId, answers: request.body?.answers })) }) } catch (error) { return next(error) }
 })
 
 app.use((error, _request, response, _next) => {

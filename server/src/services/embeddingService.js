@@ -5,9 +5,9 @@ const EXPECTED_DIMENSIONS = 1536
 
 let openaiClient
 
-function getOpenAIClient() {
+export function getOpenAIClient() {
   if (!process.env.OPENAI_API_KEY) {
-    const error = new Error('OPENAI_API_KEY is missing. Add it to server/.env before creating embeddings.')
+    const error = new Error('OPENAI_API_KEY is missing. Add it to server/.env before using SkillCheck AI features.')
     error.statusCode = 503
     throw error
   }

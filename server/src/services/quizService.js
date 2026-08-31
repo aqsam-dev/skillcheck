@@ -1,6 +1,4 @@
-import { getOpenAIClient } from './embeddingService.js'
-
-const QUIZ_MODEL = process.env.OPENAI_QUIZ_MODEL || 'gpt-4o-mini'
+import { getAiClient, CHAT_MODEL, isOllama } from './aiProvider.js'
 
 const quizSchema = {
   name: 'grounded_quiz',
@@ -57,24 +55,28 @@ export async function generateGroundedQuiz({ chunks, questionCount }) {
     .map((chunk) => `SOURCE CHUNK ${chunk.chunk_index}\n${chunk.content}`)
     .join('\n\n---\n\n')
 
-  const completion = await getOpenAIClient().chat.completions.create({
-    model: QUIZ_MODEL,
-    messages: [
-      {
-        role: 'system',
-        content: `You create accurate multiple-choice revision questions. Use only the supplied source chunks. Do not use outside knowledge or invent facts. Return exactly ${questionCount} questions. Each question must have exactly four options, one unambiguous correct answer, a short explanation based only on the cited source, and the zero-based source_chunk_index of the chunk that supports it. If the sources cannot support a question, do not invent one.`,
-      },
-      {
-        role: 'user',
-        content: `Create a grounded quiz from these source chunks:\n\n${sources}`,
-      },
-    ],
-    response_format: {
-      type: 'json_schema',
-      json_schema: quizSchema,
-    },
-  })
+  const baseInstruction = `You create accurate multiple-choice revision questions. Use only the supplied source chunks. Do not use outside knowledge or invent facts. Return exactly ${questionCount} questions. Each question must have exactly four options, one unambiguous correct answer, a short explanation based only on the cited source, and the zero-based source_chunk_index of the chunk that supports it. If the sources cannot support a question, do not invent one.`
 
+  // Ollama's OpenAI-compat layer doesn't reliably enforce json_schema strict
+  // mode the way OpenAI does, so we spell the exact shape out in the prompt
+  // and lean on validateQuiz() below to catch anything that slips through.
+  const systemContent = isOllama()
+    ? `${baseInstruction}\n\nRespond with ONLY a JSON object, no markdown, no commentary, in exactly this shape:\n{"questions":[{"question":"...","options":["...","...","...","..."],"correct_option_index":0,"explanation":"...","source_chunk_index":0}]}`
+    : baseInstruction
+
+  const requestBody = {
+    model: CHAT_MODEL,
+    messages: [
+      { role: 'system', content: systemContent },
+      { role: 'user', content: `Create a grounded quiz from these source chunks:\n\n${sources}` },
+    ],
+  }
+
+  requestBody.response_format = isOllama()
+    ? { type: 'json_object' }
+    : { type: 'json_schema', json_schema: quizSchema }
+
+  const completion = await getAiClient().chat.completions.create(requestBody)
   const message = completion.choices[0]?.message
 
   if (message?.refusal) {
@@ -87,8 +89,13 @@ export async function generateGroundedQuiz({ chunks, questionCount }) {
     throw new Error('The quiz model returned an empty response. Please try again.')
   }
 
-  const quiz = JSON.parse(message.content)
-  validateQuiz(quiz.questions, new Set(chunks.map((chunk) => chunk.chunk_index)), questionCount)
+  let quiz
+  try {
+    quiz = JSON.parse(message.content)
+  } catch {
+    throw new Error('The quiz model returned malformed JSON. Please try again.')
+  }
 
+  validateQuiz(quiz.questions, new Set(chunks.map((chunk) => chunk.chunk_index)), questionCount)
   return quiz.questions
 }

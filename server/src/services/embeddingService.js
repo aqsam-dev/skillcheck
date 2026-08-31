@@ -1,26 +1,21 @@
-import OpenAI from 'openai'
-
-const EMBEDDING_MODEL = process.env.OPENAI_EMBEDDING_MODEL || 'text-embedding-3-small'
-const EXPECTED_DIMENSIONS = 1536
-
-let openaiClient
-
-export function getOpenAIClient() {
-  if (!process.env.OPENAI_API_KEY) {
-    const error = new Error('OPENAI_API_KEY is missing. Add it to server/.env before using SkillCheck AI features.')
-    error.statusCode = 503
-    throw error
-  }
-
-  if (!openaiClient) {
-    openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
-  }
-
-  return openaiClient
-}
+import { getAiClient, EMBEDDING_MODEL, EMBEDDING_DIMENSIONS, isOllama } from './aiProvider.js'
 
 export async function createEmbeddings(texts) {
-  const response = await getOpenAIClient().embeddings.create({
+  const client = getAiClient()
+
+  // Ollama's OpenAI-compat embeddings endpoint wants one string at a time
+  // in some versions; batching is safer done sequentially for local models.
+  if (isOllama()) {
+    const embeddings = []
+    for (const text of texts) {
+      const response = await client.embeddings.create({ model: EMBEDDING_MODEL, input: text })
+      embeddings.push(response.data[0].embedding)
+    }
+    validateDimensions(embeddings)
+    return embeddings
+  }
+
+  const response = await client.embeddings.create({
     model: EMBEDDING_MODEL,
     input: texts,
     encoding_format: 'float',
@@ -30,11 +25,14 @@ export async function createEmbeddings(texts) {
     .sort((first, second) => first.index - second.index)
     .map((item) => item.embedding)
 
-  if (embeddings.some((embedding) => embedding.length !== EXPECTED_DIMENSIONS)) {
-    throw new Error(`Expected ${EXPECTED_DIMENSIONS}-dimension embeddings. Check the embedding model and database schema.`)
-  }
-
+  validateDimensions(embeddings)
   return embeddings
+}
+
+function validateDimensions(embeddings) {
+  if (embeddings.some((embedding) => embedding.length !== EMBEDDING_DIMENSIONS)) {
+    throw new Error(`Expected ${EMBEDDING_DIMENSIONS}-dimension embeddings. Check LLM_PROVIDER/EMBEDDING_MODEL against your database schema.`)
+  }
 }
 
 export function toVectorLiteral(embedding) {
